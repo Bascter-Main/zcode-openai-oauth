@@ -1,0 +1,2 @@
+# Profile manifests verify the exact bytes of their patch specs.
+profiles/*/*-spec.json -text

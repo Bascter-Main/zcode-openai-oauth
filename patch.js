@@ -1824,6 +1824,17 @@ function selfTest() {
     'var Fc=class{#e;#t;async refresh(t){return this.#t?.refreshSources?await this.#t.refreshSources(`settings:${t}`):await this.#e.refresh(t),this.getView()}};',
     'class OAuthSvc{async logout(t){if(!t){await this.logoutActiveSession();return}let n=await this.runSessionMutation(async()=>{})}}',
   ].join('\n');
+  const personalPathsFixture = 'var envKey="ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",file="provider_config.json";' +
+    'function load(t){return{personalFilePath:t.personalFilePath??join(appDir(),file),' +
+    'personalPollingIntervalMs:t.personalPollingIntervalMs}}' +
+    'const spawn=i(()=>{return{...env({personalFilePath:join(appDir(),file)})}},"resolveSpawnEnv");';
+  const newConfigFixture = resolverFixture.replace('function i7(){return rt()}i(i7,"getCredentialsDir");', personalPathsFixture);
+  const resolveConfig = core.RESOLVERS['openai.injectAndRegisterConfig'];
+  assert(resolveConfig(newConfigFixture).replace.includes('function zcodeOaiConfigDir(){return appDir()}'),
+    'OpenAI sync uses the directory shared by the personal provider repository and spawned agent');
+  require('node:assert/strict').throws(() => resolveConfig(newConfigFixture.replace(
+    'env({personalFilePath:join(appDir(),file)', 'env({personalFilePath:join(otherDir(),file)')),
+    /expected agreeing personal provider repository and spawn paths/);
   const resolverSpans = [
     { resolver: 'openai.injectAndRegisterConfig' },
     { resolver: 'openai.registerAdapterCase' },
@@ -2031,12 +2042,13 @@ function selfTest() {
     'J.info(`[ModelProviderSection] 请求解绑 Coding Plan provider`,{presetId:e});' +
     'await d.logout(t),await Ce({clearUserWhenLoggedOut:!0}),await b(),Fe()}' +
     'catch(r){J.error(`fail`)}finally{te(t=>t===e?null:t),ee(t=>t===e?null:t)}}},[d,b])}' +
+    'function Composer(Account){return(0,R.jsxs)(`div`,{children:[Account?null:`compose`]})}' +
     'function CardBody(P){let HeaderName=displayName,Other=0,Account=' +
     'P.config.access?.type===`zhipu-account`,ApiKey=isApiKey(P.config.access);' +
     'return(0,R.jsxs)(`div`,{className:`space-y-3`,children:[' +
     '(0,R.jsx)(Header,{providerToggle:(0,R.jsx)(Switch,{"data-testid":`model-provider-enabled-switch`})}),' +
     '(0,R.jsxs)(`div`,{className:`space-y-3`,children:[Account?null:' +
-    '(0,R.jsx)(Connection,{provider:P}),ApiKey?(0,R.jsx)(KeySection,{}):null,' +
+    '(0,R.jsx)(Connection,{provider:P}),ApiKey?(0,R.jsx)(KeySection,{apiKeyValue:key}):null,' +
     '(0,R.jsx)(Models,{providerId:P.providerId,onAddModel:add,onReorderModelIds:reorder})]})]})}';
   const iconSpans = [
     { resolver: 'openai.rendererIcon' },
@@ -2076,6 +2088,7 @@ function selfTest() {
     iconResult.text.includes('provider:null,statusActive:!1') &&
     iconResult.text.includes('presetApiKeyUrl:void 0,readOnlyEndpoints:!0,nameEditable:!1') &&
     iconResult.text.includes('[ModelProviderSection] 断开 OpenAI 连接失败') &&
+    iconResult.text.includes('children:[Account?null:`compose`]') &&
     iconResult.text.includes('(Account||P.providerId==="zcode-openai-codex")?null:') &&
     iconResult.text.includes('ApiKey&&P.providerId!=="zcode-openai-codex"?') &&
     iconResult.text.includes('providerId:P.providerId,onAddModel:add,onReorderModelIds:reorder') &&

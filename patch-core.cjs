@@ -411,8 +411,8 @@ normalizeError(error){return error instanceof Error?error:new Error("OpenAI OAut
 }
 `;
 
-// The managed-provider sync module. dirFn is the bundle's resolved getCredentialsDir
-// binding (keeps the custom dataBaseDir resolution correct on any install). The sync
+// The managed-provider sync module uses the host's configuration directory binding
+// so custom data roots are respected. The sync
 // read-modify-writes provider_config.json directly; ZCode's personal repository polls
 // that file, so changes propagate live. It never removes the provider on a failed
 // refresh/catalog fetch — only a real OpenAI logout (credential delete) does.
@@ -460,7 +460,27 @@ const OPENAI_ICON_DATA_URI =
 // Inject the OpenAI block and append the provider config to createOAuthRuntimeConfig.
 function resolveOpenAiInjectAndRegisterConfig(text) {
   const cfg = keepNamesBinding(text, 'createOAuthRuntimeConfig', 'openaiInjectConfig');
-  const dirFn = keepNamesBinding(text, 'getCredentialsDir', 'openaiInjectConfig');
+  let dirFn;
+  if (text.includes(',"getCredentialsDir")')) {
+    dirFn = keepNamesBinding(text, 'getCredentialsDir', 'openaiInjectConfig');
+  } else {
+    // The host's personal provider repository defaults to the app config directory.
+    const fileRe = new RegExp(`"ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",(${JS_IDENT})="provider_config\\.json";`, 'g');
+    const repoRe = new RegExp(
+      `personalFilePath:(${JS_IDENT})\\.personalFilePath\\?\\?${JS_IDENT}\\((${JS_IDENT})\\(\\),(${JS_IDENT})\\),` +
+      `personalPollingIntervalMs:\\1\\.personalPollingIntervalMs`, 'g');
+    const spawnRe = new RegExp(
+      `personalFilePath:${JS_IDENT}\\((${JS_IDENT})\\(\\),(${JS_IDENT})\\)\\}\\)\\}\\},"resolveSpawnEnv"`, 'g');
+    const files = [...text.matchAll(fileRe)];
+    const repoPaths = [...text.matchAll(repoRe)];
+    const spawnPaths = [...text.matchAll(spawnRe)];
+    if (files.length !== 1 || repoPaths.length !== 1 || spawnPaths.length !== 1 ||
+        repoPaths[0][2] !== spawnPaths[0][1] || repoPaths[0][3] !== files[0][1] ||
+        spawnPaths[0][2] !== files[0][1]) {
+      throw new Error('openaiInjectConfig: expected agreeing personal provider repository and spawn paths');
+    }
+    dirFn = repoPaths[0][2];
+  }
   const re = new RegExp(
     `function ${cfg}\\((${JS_IDENT})=process\\.env\\)\\{return\\{providers:\\[([^\\]]+)\\]\\}\\}`);
   const match = text.match(re);
@@ -1095,27 +1115,18 @@ function resolveOpenAiHideManagedFields(text) {
   const re = new RegExp(
     `,(${JS_IDENT})=(${JS_IDENT})\\.config\\.access\\?\\.type===` +
     `\\x60zhipu-account\\x60,(${JS_IDENT})=(${JS_IDENT})\\(\\2\\.config\\.access\\);` +
-    `return[\\s\\S]{0,1700}?children:\\[\\1\\?null:`, 'g');
+    `return[\\s\\S]{0,1700}?(children:\\[\\1\\?null:)` +
+    `(\\(0,(${JS_IDENT})\\.jsx\\)\\(${JS_IDENT},\\{provider:\\2[,}][^)]{0,1000}\\),)\\3\\?` +
+    `(?=\\(0,\\7\\.jsx\\)\\(${JS_IDENT},\\{apiKeyValue:)`, 'g');
   const matches = [...text.matchAll(re)];
   if (matches.length !== 1) {
-    throw new Error(`openaiHideManagedFields: provider card body found ${matches.length} times`);
+    throw new Error(`openaiHideManagedFields: provider card connection and API key branches found ${matches.length} times`);
   }
-  const provider = matches[0][2];
-  const account = matches[0][1];
-  const apiKey = matches[0][3];
-  const connectionFind = `children:[${account}?null:`;
-  const apiKeyRe = new RegExp(`${apiKey}\\?\\(0,${JS_IDENT}\\.jsx\\)\\(`, 'g');
-  const apiKeyMatches = [...text.matchAll(apiKeyRe)].filter(match =>
-    match.index > matches[0].index && match.index < matches[0].index + 3000);
-  if (countMatches(text, connectionFind) !== 1 || apiKeyMatches.length !== 1) {
-    throw new Error('openaiHideManagedFields: connection or API key branch is not unique');
-  }
-  const apiKeyFind = `${apiKey}?`;
+  const [, account, provider, apiKey, , connectionFind, connection] = matches[0];
   return {
-    find: `${connectionFind}${text.slice(text.indexOf(connectionFind) + connectionFind.length, apiKeyMatches[0].index)}${apiKeyFind}`,
+    find: `${connectionFind}${connection}${apiKey}?`,
     replace: `children:[(${account}||${provider}.providerId==="zcode-openai-codex")?null:` +
-      `${text.slice(text.indexOf(connectionFind) + connectionFind.length, apiKeyMatches[0].index)}` +
-      `${apiKey}&&${provider}.providerId!=="zcode-openai-codex"?`,
+      `${connection}${apiKey}&&${provider}.providerId!=="zcode-openai-codex"?`,
   };
 }
 
